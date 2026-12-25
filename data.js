@@ -3,6 +3,7 @@ export const REPO_CONFIG = {
   repo: "er-ccc-alignment-38",
   branch: "main",
   siteUrl: "https://brianann2339.github.io/er-ccc-alignment-38/",
+  apiBaseUrl: "https://er-ccc-alignment-sync.brianann75.workers.dev",
   targetSiteUrl: "https://btch-er-ccc.pages.dev/pages/43_commercial",
 };
 

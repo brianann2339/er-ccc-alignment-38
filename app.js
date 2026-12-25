@@ -4,22 +4,25 @@ import {
   GROUPS,
   ITEMS,
   generateMarkdown,
-  generateCommentsSummaryMarkdown,
 } from "./data.js";
 
-const DRAFT_STORAGE_KEY = "er_ccc_alignment_drafts_v1";
-const TOKEN_STORAGE_KEY = "er_ccc_alignment_gh_token_v1";
-const VIEW_STORAGE_KEY = "er_ccc_alignment_view_v1";
+const KEY_STORAGE = "er_ccc_sync_key_v2";
+const UNSYNCED_STORAGE = "er_ccc_unsynced_v2";
+const VIEW_STORAGE = "er_ccc_alignment_view_v1";
+const AUTOSAVE_MS = 700;
 
 const state = {
+  syncKey: "",
+  canWrite: false,
   remote: { updatedAt: "", items: {} },
-  loadedRemoteAt: "",
-  drafts: loadDrafts(),
+  unsynced: loadUnsynced(),
+  editSeq: {},
+  saveTimers: {},
+  inFlight: new Set(),
   viewMode: loadViewMode(),
   search: "",
   statusFilter: "all",
-  isSaving: false,
-  lastCommitSha: "",
+  lastSavedAt: "",
 };
 
 const el = {
@@ -32,22 +35,22 @@ const el = {
   statCommented: document.getElementById("stat-commented"),
   statConfirmed: document.getElementById("stat-confirmed"),
   statPartial: document.getElementById("stat-partial"),
-  statDirty: document.getElementById("stat-dirty"),
+  statPendingSync: document.getElementById("stat-pending-sync"),
   syncBanner: document.getElementById("sync-banner"),
   syncBannerText: document.getElementById("sync-banner-text"),
   syncBannerActions: document.getElementById("sync-banner-actions"),
   dockStatus: document.getElementById("dock-status"),
-  btnSaveGh: document.getElementById("btn-save-gh"),
-  btnIssueFallback: document.getElementById("btn-issue-fallback"),
-  btnSetupGh: document.getElementById("btn-setup-gh"),
+  btnSaveAll: document.getElementById("btn-save-all"),
+  btnCopyLink: document.getElementById("btn-copy-link"),
+  btnKeySetup: document.getElementById("btn-key-setup"),
   btnReload: document.getElementById("btn-reload"),
   btnExportMd: document.getElementById("btn-export-md"),
-  tokenDialog: document.getElementById("token-dialog"),
-  tokenDialogClose: document.getElementById("token-dialog-close"),
-  tokenInput: document.getElementById("token-input"),
-  tokenMsg: document.getElementById("token-msg"),
-  btnVerifyToken: document.getElementById("btn-verify-token"),
-  btnClearToken: document.getElementById("btn-clear-token"),
+  keyDialog: document.getElementById("key-dialog"),
+  keyDialogClose: document.getElementById("key-dialog-close"),
+  keyInput: document.getElementById("key-input"),
+  keyMsg: document.getElementById("key-msg"),
+  btnVerifyKey: document.getElementById("btn-verify-key"),
+  btnClearKey: document.getElementById("btn-clear-key"),
   toast: document.getElementById("toast"),
 };
 
@@ -66,9 +69,7 @@ function formatInline(str) {
 }
 
 function nowTaipeiIso() {
-  const now = new Date();
-  const offsetMin = 8 * 60;
-  const shifted = new Date(now.getTime() + offsetMin * 60 * 1000);
+  const shifted = new Date(Date.now() + 8 * 60 * 60 * 1000);
   return shifted.toISOString().slice(0, 19) + "+08:00";
 }
 
@@ -78,7 +79,6 @@ function formatTime(iso) {
   if (Number.isNaN(d.valueOf())) return String(iso);
   return new Intl.DateTimeFormat("zh-TW", {
     timeZone: "Asia/Taipei",
-    year: "numeric",
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
@@ -92,62 +92,61 @@ function showToast(message) {
   el.toast.textContent = message;
   el.toast.classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.toast.classList.remove("show"), 3600);
+  toastTimer = setTimeout(() => el.toast.classList.remove("show"), 3200);
 }
 
-function getToken() {
+function readKeyFromHash() {
+  const hash = String(location.hash || "").replace(/^#/, "");
+  if (!hash) return "";
+  const params = new URLSearchParams(hash);
+  return (params.get("key") || "").trim();
+}
+
+function getStoredKey() {
   try {
-    return (localStorage.getItem(TOKEN_STORAGE_KEY) || "").trim();
+    return (localStorage.getItem(KEY_STORAGE) || "").trim();
   } catch {
     return "";
   }
 }
 
-function setToken(token) {
+function storeKey(key) {
   try {
-    const clean = String(token || "").trim();
-    if (clean) localStorage.setItem(TOKEN_STORAGE_KEY, clean);
-    else localStorage.removeItem(TOKEN_STORAGE_KEY);
+    const clean = String(key || "").trim();
+    if (clean) localStorage.setItem(KEY_STORAGE, clean);
+    else localStorage.removeItem(KEY_STORAGE);
   } catch {
-    // ignore storage errors
+    // Safari private mode fallback: keep in memory & URL hash
   }
 }
 
-function loadDrafts() {
+function loadUnsynced() {
   try {
-    const raw = JSON.parse(localStorage.getItem(DRAFT_STORAGE_KEY) || "{}");
+    const raw = JSON.parse(localStorage.getItem(UNSYNCED_STORAGE) || "{}");
     return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
   } catch {
     return {};
   }
 }
 
-function persistDrafts() {
+function persistUnsynced() {
   try {
-    if (Object.keys(state.drafts).length) {
-      localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(state.drafts));
+    if (Object.keys(state.unsynced).length) {
+      localStorage.setItem(UNSYNCED_STORAGE, JSON.stringify(state.unsynced));
     } else {
-      localStorage.removeItem(DRAFT_STORAGE_KEY);
+      localStorage.removeItem(UNSYNCED_STORAGE);
     }
   } catch {
-    // ignore storage errors
+    // ignore
   }
 }
 
 function loadViewMode() {
   try {
-    const saved = localStorage.getItem(VIEW_STORAGE_KEY);
-    return saved === "numeric" ? "numeric" : "group";
+    return localStorage.getItem(VIEW_STORAGE) === "numeric" ? "numeric" : "group";
   } catch {
     return "group";
   }
-}
-
-function decodeBase64Utf8(b64) {
-  const bin = atob(String(b64 || "").replace(/\s+/g, ""));
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-  return new TextDecoder("utf-8").decode(bytes);
 }
 
 function normalizeEntry(entry) {
@@ -163,11 +162,11 @@ function normalizeEntry(entry) {
 function entriesEqual(a, b) {
   const na = normalizeEntry(a);
   const nb = normalizeEntry(b);
-  return na.status === nb.status && na.comment.trim() === nb.comment.trim();
+  return na.status === nb.status && na.comment === nb.comment;
 }
 
 function getEffectiveEntry(itemId) {
-  if (state.drafts[itemId]) return normalizeEntry(state.drafts[itemId]);
+  if (state.unsynced[itemId]) return normalizeEntry(state.unsynced[itemId]);
   return normalizeEntry(state.remote.items[itemId]);
 }
 
@@ -182,117 +181,64 @@ function getAllEffectiveItems() {
   return out;
 }
 
-function pruneIdenticalDrafts() {
-  let changed = false;
-  for (const id of Object.keys(state.drafts)) {
-    if (entriesEqual(state.drafts[id], state.remote.items[id])) {
-      delete state.drafts[id];
-      changed = true;
-    }
-  }
-  if (changed) persistDrafts();
-}
-
-async function ghFetch(path, options = {}, tokenOverride) {
-  const token = tokenOverride !== undefined ? tokenOverride : getToken();
-  const headers = {
-    Accept: "application/vnd.github+json",
-    "X-GitHub-Api-Version": "2022-11-28",
-    ...(options.headers || {}),
-  };
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(`https://api.github.com${path}`, {
+async function apiFetch(path, options = {}, keyOverride) {
+  const key = keyOverride !== undefined ? keyOverride : state.syncKey;
+  const headers = { ...(options.headers || {}) };
+  if (key) headers["X-Sync-Key"] = key;
+  const res = await fetch(`${REPO_CONFIG.apiBaseUrl}${path}`, {
     ...options,
     headers,
     cache: "no-store",
   });
-  const text = await res.text();
-  let json = null;
+  let data = null;
   try {
-    json = text ? JSON.parse(text) : null;
+    data = await res.json();
   } catch {
-    json = null;
+    data = null;
   }
-  if (!res.ok) {
-    const err = new Error(
-      (json && json.message) || `GitHub API 失敗（HTTP ${res.status}）`
-    );
+  if (!res.ok || !data || data.ok === false) {
+    const err = new Error((data && data.error) || `雲端連線失敗（HTTP ${res.status}）`);
     err.status = res.status;
-    err.data = json;
     throw err;
   }
-  return json;
+  return data;
 }
 
-async function fetchRemoteCommentsFromApi(token) {
-  const { owner, repo, branch } = REPO_CONFIG;
-  const data = await ghFetch(
-    `/repos/${owner}/${repo}/contents/comments.json?ref=${encodeURIComponent(branch)}`,
-    {},
-    token
-  );
-  const parsed = JSON.parse(decodeBase64Utf8(data.content));
-  return {
-    updatedAt: String(parsed.updatedAt || ""),
-    items: parsed.items && typeof parsed.items === "object" ? parsed.items : {},
-  };
-}
-
-async function loadRemoteComments() {
-  const token = getToken();
-  try {
-    let loaded;
-    if (token) {
-      try {
-        loaded = await fetchRemoteCommentsFromApi(token);
-      } catch {
-        const res = await fetch(`./comments.json?t=${Date.now()}`, { cache: "no-store" });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const parsed = await res.json();
-        loaded = {
-          updatedAt: String(parsed.updatedAt || ""),
-          items: parsed.items && typeof parsed.items === "object" ? parsed.items : {},
-        };
-      }
-    } else {
-      const res = await fetch(`./comments.json?t=${Date.now()}`, { cache: "no-store" });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const parsed = await res.json();
-      loaded = {
-        updatedAt: String(parsed.updatedAt || ""),
-        items: parsed.items && typeof parsed.items === "object" ? parsed.items : {},
-      };
-    }
-    state.remote = loaded;
-    state.loadedRemoteAt = loaded.updatedAt || "";
-    pruneIdenticalDrafts();
-    renderAll();
-  } catch (err) {
-    setBanner(
-      "error",
-      `無法載入遠端 comments.json（${err.message}），目前僅顯示本機草稿。`
-    );
-    renderAll();
-  }
-}
-
-function setBanner(tone, text, showDiscard = false) {
+function setBanner(tone, text, buttonSpec = null) {
   el.syncBanner.className = `sync-banner${tone ? " " + tone : ""}`;
   el.syncBannerText.textContent = text;
   el.syncBannerActions.innerHTML = "";
-  if (showDiscard) {
+  if (buttonSpec) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "btn btn-sm";
-    btn.textContent = "捨棄本機未同步草稿";
-    btn.onclick = () => {
-      if (!confirm("確定捨棄本機尚未同步的草稿，改以 GitHub 遠端版本為準？")) return;
-      state.drafts = {};
-      persistDrafts();
-      renderAll();
-      showToast("已還原為 GitHub 遠端版本。");
-    };
+    btn.textContent = buttonSpec.label;
+    btn.onclick = buttonSpec.onClick;
     el.syncBannerActions.appendChild(btn);
+  }
+}
+
+function updateCardBadge(card, itemId, mode, text) {
+  if (!card) return;
+  const pill = card.querySelector("[data-save-pill]");
+  const updatedLabel = card.querySelector("[data-updated-label]");
+  if (pill) {
+    if (!mode || mode === "idle") {
+      pill.hidden = true;
+      pill.className = "badge";
+    } else {
+      pill.hidden = false;
+      pill.textContent = text;
+      pill.className = `badge badge-sync-${mode}`;
+    }
+  }
+  card.classList.toggle("is-dirty", Boolean(state.unsynced[itemId]));
+  if (updatedLabel) {
+    const entry = getEffectiveEntry(itemId);
+    if (mode === "saving") updatedLabel.textContent = "雲端存檔中…";
+    else if (mode === "saved") updatedLabel.textContent = `已存檔：${formatTime(entry.updatedAt)}`;
+    else if (mode === "error") updatedLabel.textContent = "暫存本機（待重試）";
+    else updatedLabel.textContent = entry.updatedAt ? `已存檔：${formatTime(entry.updatedAt)}` : "尚未填寫";
   }
 }
 
@@ -300,7 +246,8 @@ function updateStatsAndStatus() {
   let commented = 0;
   let confirmed = 0;
   let partial = 0;
-  const dirtyCount = Object.keys(state.drafts).length;
+  const pendingCount = Object.keys(state.unsynced).length;
+  const savingCount = state.inFlight.size;
 
   for (const item of ITEMS) {
     const e = getEffectiveEntry(item.id);
@@ -312,47 +259,204 @@ function updateStatsAndStatus() {
   el.statCommented.textContent = `${commented} / ${ITEMS.length}`;
   el.statConfirmed.textContent = String(confirmed);
   el.statPartial.textContent = String(partial);
-  el.statDirty.textContent = String(dirtyCount);
+  el.statPendingSync.textContent = String(pendingCount);
+  el.btnCopyLink.hidden = !state.canWrite;
 
-  const hasToken = Boolean(getToken());
-  const remoteTime = state.remote.updatedAt
-    ? `遠端最後存檔：${formatTime(state.remote.updatedAt)}`
-    : "尚無遠端存檔時間";
+  const latestTime = state.lastSavedAt || state.remote.updatedAt;
+  const timeText = latestTime ? `最後雲端存檔：${formatTime(latestTime)}` : "尚無雲端紀錄";
 
-  if (dirtyCount > 0) {
+  if (!state.canWrite) {
     setBanner(
       "warning",
-      `本機有 ${dirtyCount} 筆修改尚未同步至 GitHub（已自動暫存於瀏覽器）。${remoteTime}`,
-      true
+      `目前為唯讀模式（可瀏覽全部內容）。如需在手機或電腦直接填寫並自動存檔，請使用您的專屬編輯連結或輸入金鑰。`,
+      { label: "輸入編輯金鑰", onClick: () => openKeyDialog() }
     );
-  } else if (hasToken) {
+    el.dockStatus.innerHTML = `<strong>唯讀模式</strong> · 請以專屬編輯連結開啟以啟用自動存檔`;
+    el.btnSaveAll.textContent = "解鎖編輯";
+    el.btnSaveAll.disabled = false;
+    return;
+  }
+
+  if (savingCount > 0) {
+    setBanner("connected", `自動存檔連線中 · 正在寫入雲端（${savingCount} 項）…`);
+    el.dockStatus.innerHTML = `<strong>雲端自動存檔中…</strong>`;
+    el.btnSaveAll.textContent = "存檔中…";
+    el.btnSaveAll.disabled = true;
+  } else if (pendingCount > 0) {
+    setBanner(
+      "warning",
+      `尚有 ${pendingCount} 筆變更待寫入雲端（已暫存本機，可立即重試）。`,
+      { label: "立即同步", onClick: () => flushAllUnsynced(true) }
+    );
+    el.dockStatus.innerHTML = `<strong>尚有 ${pendingCount} 筆待同步</strong>（已暫存本機）`;
+    el.btnSaveAll.textContent = `立即存檔（${pendingCount}）`;
+    el.btnSaveAll.disabled = false;
+  } else {
     setBanner(
       "connected",
-      `已連線 GitHub 自動存檔（${REPO_CONFIG.owner}/${REPO_CONFIG.repo}）。${remoteTime}`
+      `✓ 雲端自動存檔已連線（免登入；停筆 0.7 秒自動寫入雲端，重整不會消失）。${timeText}`
     );
-  } else {
-    setBanner(
-      "",
-      `尚未設定 GitHub Token：您現在即可自由填寫（自動暫存本機），寫完可點右上「GitHub 存檔設定」直接寫回 repo，或用下方「免 Token 存成 GitHub Issue」。${remoteTime}`
-    );
+    el.dockStatus.innerHTML = `<strong>✓ 全部已自動存檔至雲端</strong> · ${esc(timeText)}`;
+    el.btnSaveAll.textContent = "立即全部存檔";
+    el.btnSaveAll.disabled = false;
+  }
+}
+
+async function saveSingleItem(itemId, { silent = true } = {}) {
+  if (!state.canWrite) return false;
+  const draft = state.unsynced[itemId];
+  if (!draft) return true;
+
+  const seqAtStart = state.editSeq[itemId] || 0;
+  state.inFlight.add(itemId);
+  const card = document.getElementById(itemId);
+  updateCardBadge(card, itemId, "saving", "存檔中…");
+  updateStatsAndStatus();
+
+  try {
+    const res = await apiFetch("/item", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: itemId,
+        status: draft.status,
+        comment: draft.comment,
+      }),
+    });
+    const savedEntry = {
+      status: res.status,
+      comment: res.comment,
+      updatedAt: res.updatedAt,
+    };
+    state.remote.items[itemId] = savedEntry;
+    state.remote.updatedAt = res.updatedAt;
+    state.lastSavedAt = res.updatedAt;
+
+    if ((state.editSeq[itemId] || 0) === seqAtStart) {
+      delete state.unsynced[itemId];
+      persistUnsynced();
+      state.inFlight.delete(itemId);
+      updateCardBadge(document.getElementById(itemId), itemId, "saved", `✓ 已存檔 ${formatTime(res.updatedAt)}`);
+      updateStatsAndStatus();
+      if (!silent) showToast(`已存檔至雲端（${formatTime(res.updatedAt)}）`);
+      return true;
+    } else {
+      state.inFlight.delete(itemId);
+      scheduleItemSave(itemId, 250);
+      updateStatsAndStatus();
+      return true;
+    }
+  } catch (err) {
+    state.inFlight.delete(itemId);
+    updateCardBadge(document.getElementById(itemId), itemId, "error", "待重試");
+    updateStatsAndStatus();
+    if (!silent) showToast(`存檔失敗：${err.message}`);
+    return false;
+  }
+}
+
+function scheduleItemSave(itemId, delayMs = AUTOSAVE_MS) {
+  if (!state.canWrite) return;
+  if (state.saveTimers[itemId]) clearTimeout(state.saveTimers[itemId]);
+  state.saveTimers[itemId] = setTimeout(() => {
+    delete state.saveTimers[itemId];
+    saveSingleItem(itemId, { silent: true });
+  }, delayMs);
+}
+
+async function flushAllUnsynced(showFeedback = false) {
+  if (!state.canWrite) {
+    openKeyDialog("請先貼入專屬編輯金鑰以啟用雲端存檔。");
+    return;
+  }
+  const ids = Object.keys(state.unsynced);
+  if (!ids.length) {
+    if (showFeedback) showToast("全部內容皆已同步至雲端。");
+    return;
   }
 
-  if (state.isSaving) {
-    el.dockStatus.innerHTML = "<strong>存檔至 GitHub 中…</strong> 請稍候，尚未完成前請勿關閉視窗。";
-  } else if (dirtyCount > 0) {
-    el.dockStatus.innerHTML = `<strong>尚有 ${dirtyCount} 筆未同步變更</strong>（本機草稿已自動保存）`;
-  } else if (state.lastCommitSha) {
-    el.dockStatus.innerHTML = `<strong>已同步至 GitHub</strong>（commit <code>${esc(state.lastCommitSha.slice(0, 7))}</code> · ${esc(formatTime(state.remote.updatedAt))}）`;
-  } else {
-    el.dockStatus.innerHTML = `<strong>目前無未同步變更</strong> · ${esc(remoteTime)}`;
+  for (const id of ids) {
+    if (state.saveTimers[id]) {
+      clearTimeout(state.saveTimers[id]);
+      delete state.saveTimers[id];
+    }
   }
 
-  el.btnSaveGh.disabled = state.isSaving;
-  el.btnSaveGh.textContent = state.isSaving
-    ? "存檔中…"
-    : dirtyCount > 0
-      ? `存檔至 GitHub（${dirtyCount}）`
-      : "存檔至 GitHub";
+  const seqSnap = {};
+  const payload = ids.map((id) => {
+    seqSnap[id] = state.editSeq[id] || 0;
+    state.inFlight.add(id);
+    updateCardBadge(document.getElementById(id), id, "saving", "存檔中…");
+    return {
+      id,
+      status: state.unsynced[id].status,
+      comment: state.unsynced[id].comment,
+    };
+  });
+  updateStatsAndStatus();
+
+  try {
+    const res = await apiFetch("/batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items: payload }),
+    });
+    state.remote.updatedAt = res.updatedAt;
+    state.lastSavedAt = res.updatedAt;
+    for (const item of payload) {
+      state.remote.items[item.id] = {
+        status: item.status,
+        comment: item.comment,
+        updatedAt: res.updatedAt,
+      };
+      state.inFlight.delete(item.id);
+      if ((state.editSeq[item.id] || 0) === seqSnap[item.id]) {
+        delete state.unsynced[item.id];
+        updateCardBadge(
+          document.getElementById(item.id),
+          item.id,
+          "saved",
+          `✓ 已存檔 ${formatTime(res.updatedAt)}`
+        );
+      } else {
+        scheduleItemSave(item.id, 250);
+      }
+    }
+    persistUnsynced();
+    updateStatsAndStatus();
+    if (showFeedback) showToast(`已將 ${payload.length} 項存檔至雲端。`);
+  } catch (err) {
+    for (const item of payload) {
+      state.inFlight.delete(item.id);
+      updateCardBadge(document.getElementById(item.id), item.id, "error", "待重試");
+    }
+    updateStatsAndStatus();
+    if (showFeedback) showToast(`存檔失敗：${err.message}`);
+  }
+}
+
+function flushWithKeepalive() {
+  if (!state.canWrite || !state.syncKey) return;
+  const ids = Object.keys(state.unsynced);
+  if (!ids.length) return;
+  const payload = ids.map((id) => ({
+    id,
+    status: state.unsynced[id].status,
+    comment: state.unsynced[id].comment,
+  }));
+  try {
+    fetch(`${REPO_CONFIG.apiBaseUrl}/batch`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Sync-Key": state.syncKey,
+      },
+      body: JSON.stringify({ items: payload }),
+      keepalive: true,
+    });
+  } catch {
+    // localStorage backup remains intact for next open
+  }
 }
 
 function matchesFilters(item) {
@@ -386,12 +490,12 @@ function matchesFilters(item) {
 
 function autoSizeTextarea(textarea) {
   textarea.style.height = "auto";
-  textarea.style.height = `${Math.max(92, textarea.scrollHeight)}px`;
+  textarea.style.height = `${Math.max(96, textarea.scrollHeight)}px`;
 }
 
 function buildItemCard(item) {
   const entry = getEffectiveEntry(item.id);
-  const isDirty = Boolean(state.drafts[item.id]);
+  const isDirty = Boolean(state.unsynced[item.id]);
 
   const card = document.createElement("article");
   card.className = `item-card${isDirty ? " is-dirty" : ""}`;
@@ -415,11 +519,11 @@ function buildItemCard(item) {
         <div class="item-badges">
           <span class="badge badge-num">${esc(item.badge)}</span>
           <span class="badge badge-group">分組 ${esc(item.group)}</span>
-          <span class="badge badge-dirty" data-dirty-badge ${isDirty ? "" : "hidden"}>尚未同步</span>
+          <span class="badge ${isDirty ? "badge-sync-pending" : ""}" data-save-pill ${isDirty ? "" : "hidden"}>${isDirty ? "待同步" : ""}</span>
         </div>
         <h3>${formatInline(item.heading)}</h3>
       </div>
-      <select class="status-select status-${esc(entry.status)}" data-status aria-label="${esc(item.badge)} 確認狀態">
+      <select class="status-select status-${esc(entry.status)}" data-status aria-label="${esc(item.badge)} 確認狀態" ${state.canWrite ? "" : "disabled"}>
         ${statusOptionsHtml}
       </select>
     </div>
@@ -438,79 +542,103 @@ function buildItemCard(item) {
     <div class="comment-wrap">
       <div class="comment-label-row">
         <label for="comment-${esc(item.id)}">我的 Comment／決議</label>
-        <span data-updated-label>${entry.updatedAt ? `更新：${esc(formatTime(entry.updatedAt))}` : "尚未填寫"}</span>
+        <span data-updated-label>${entry.updatedAt ? `已存檔：${esc(formatTime(entry.updatedAt))}` : "尚未填寫"}</span>
       </div>
       <textarea
         id="comment-${esc(item.id)}"
         class="comment-input"
         data-comment
-        placeholder="在此輸入這項的決定、規格補充或對上述問題的回覆（如：1. ... 2. ...）"
+        ${state.canWrite ? "" : "readonly"}
+        placeholder="${state.canWrite ? "直接輸入這項的決定或回覆（停筆即自動存檔至雲端）" : "唯讀模式：請由專屬編輯連結開啟即可直接填寫"}"
       ></textarea>
     </div>
   `;
 
   const statusSel = card.querySelector("[data-status]");
   const textarea = card.querySelector("[data-comment]");
-  const dirtyBadge = card.querySelector("[data-dirty-badge]");
-  const updatedLabel = card.querySelector("[data-updated-label]");
 
   textarea.value = entry.comment;
   requestAnimationFrame(() => autoSizeTextarea(textarea));
 
-  function handleChange() {
+  if (!state.canWrite) {
+    textarea.addEventListener("click", () => {
+      showToast("目前為唯讀模式，請使用專屬編輯連結或點右上「編輯金鑰」解鎖。");
+    });
+    return card;
+  }
+
+  function recordLocalEdit(immediate = false) {
+    state.editSeq[item.id] = (state.editSeq[item.id] || 0) + 1;
     const nextEntry = {
       status: statusSel.value,
       comment: textarea.value,
       updatedAt: nowTaipeiIso(),
     };
     statusSel.className = `status-select status-${nextEntry.status}`;
+
     if (entriesEqual(nextEntry, state.remote.items[item.id])) {
-      delete state.drafts[item.id];
-      card.classList.remove("is-dirty");
-      dirtyBadge.hidden = true;
-      const remoteUpdated = (state.remote.items[item.id] || {}).updatedAt || "";
-      updatedLabel.textContent = remoteUpdated
-        ? `更新：${formatTime(remoteUpdated)}`
-        : "尚未填寫";
-    } else {
-      state.drafts[item.id] = nextEntry;
-      card.classList.add("is-dirty");
-      dirtyBadge.hidden = false;
-      updatedLabel.textContent = `本機草稿：${formatTime(nextEntry.updatedAt)}`;
+      delete state.unsynced[item.id];
+      persistUnsynced();
+      if (state.saveTimers[item.id]) {
+        clearTimeout(state.saveTimers[item.id]);
+        delete state.saveTimers[item.id];
+      }
+      updateCardBadge(card, item.id, "idle", "");
+      updateStatsAndStatus();
+      return;
     }
-    persistDrafts();
+
+    state.unsynced[item.id] = nextEntry;
+    persistUnsynced();
+    updateCardBadge(card, item.id, "pending", "輸入中…");
     updateStatsAndStatus();
+
+    if (immediate) {
+      if (state.saveTimers[item.id]) {
+        clearTimeout(state.saveTimers[item.id]);
+        delete state.saveTimers[item.id];
+      }
+      saveSingleItem(item.id, { silent: true });
+    } else {
+      scheduleItemSave(item.id, AUTOSAVE_MS);
+    }
   }
 
   textarea.addEventListener("input", () => {
     autoSizeTextarea(textarea);
-    handleChange();
+    recordLocalEdit(false);
   });
-  statusSel.addEventListener("change", handleChange);
+  textarea.addEventListener("blur", () => {
+    if (state.unsynced[item.id]) recordLocalEdit(true);
+  });
+  statusSel.addEventListener("change", () => recordLocalEdit(true));
 
   return card;
 }
 
 function renderJumpBar(filteredItems) {
   el.jumpBar.innerHTML = "";
-  if (state.viewMode === "group") {
-    for (const g of GROUPS) {
-      const count = filteredItems.filter((i) => i.group === g.id).length;
-      if (!count) continue;
-      const a = document.createElement("a");
-      a.className = "jump-chip";
-      a.href = `#group-${g.id}`;
-      a.textContent = `${g.id}（${g.numbersLabel}）`;
-      el.jumpBar.appendChild(a);
-    }
-  } else {
-    for (const item of filteredItems) {
-      const a = document.createElement("a");
-      a.className = "jump-chip";
-      a.href = `#${item.id}`;
-      a.textContent = item.badge;
-      el.jumpBar.appendChild(a);
-    }
+  const list =
+    state.viewMode === "group"
+      ? GROUPS.filter((g) => filteredItems.some((i) => i.group === g.id)).map((g) => ({
+          targetId: `group-${g.id}`,
+          label: `${g.id}（${g.numbersLabel}）`,
+        }))
+      : filteredItems.map((item) => ({
+          targetId: item.id,
+          label: item.badge,
+        }));
+
+  for (const chip of list) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "jump-chip";
+    btn.textContent = chip.label;
+    btn.onclick = () => {
+      const target = document.getElementById(chip.targetId);
+      if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+    el.jumpBar.appendChild(btn);
   }
 }
 
@@ -562,226 +690,54 @@ function renderAll() {
   updateStatsAndStatus();
 }
 
-async function saveToGitHub() {
-  if (state.isSaving) return;
-  const token = getToken();
-  if (!token) {
-    openTokenDialog("請先貼入 GitHub Fine-grained Token，才能直接寫回 repo。");
-    return;
-  }
-
-  const dirtyIds = Object.keys(state.drafts);
-  if (!dirtyIds.length) {
-    showToast("目前沒有未同步的變更。");
-    return;
-  }
-
-  state.isSaving = true;
-  updateStatsAndStatus();
+async function initSyncAndLoad() {
+  const hashKey = readKeyFromHash();
+  const storedKey = getStoredKey();
+  const candidate = hashKey || storedKey;
+  state.syncKey = candidate;
+  if (hashKey) storeKey(hashKey);
 
   try {
-    const { owner, repo, branch } = REPO_CONFIG;
-    const latestRemote = await fetchRemoteCommentsFromApi(token);
-
-    const conflicts = dirtyIds.filter((id) => {
-      const remoteEntry = latestRemote.items[id];
-      const prevEntry = state.remote.items[id];
-      if (!remoteEntry) return false;
-      if (!prevEntry) return Boolean(remoteEntry.comment || remoteEntry.status !== "pending");
-      return (
-        remoteEntry.updatedAt &&
-        remoteEntry.updatedAt !== prevEntry.updatedAt &&
-        !entriesEqual(remoteEntry, prevEntry)
-      );
-    });
-
-    if (conflicts.length) {
-      const labels = conflicts
-        .map((id) => (ITEMS.find((x) => x.id === id) || {}).badge || id)
-        .join("、");
-      const proceed = confirm(
-        `偵測到遠端已有更新（${labels}）。按「確定」將以您目前的內容覆蓋這些項目；按「取消」則中止存檔。`
-      );
-      if (!proceed) {
-        state.isSaving = false;
-        updateStatsAndStatus();
-        return;
-      }
-    }
-
-    const nowIso = nowTaipeiIso();
-    const mergedItems = {};
-    for (const item of ITEMS) {
-      const source = Object.prototype.hasOwnProperty.call(state.drafts, item.id)
-        ? state.drafts[item.id]
-        : latestRemote.items[item.id];
-      if (!source) continue;
-      const norm = normalizeEntry(source);
-      if (norm.comment.trim() || norm.status !== "pending") {
-        mergedItems[item.id] = {
-          status: norm.status,
-          comment: norm.comment.trim(),
-          updatedAt: norm.updatedAt || nowIso,
-        };
-      }
-    }
-
-    const nextCommentsPayload = {
-      schemaVersion: 1,
-      updatedAt: nowIso,
-      items: mergedItems,
-    };
-    const commentsJsonText = JSON.stringify(nextCommentsPayload, null, 2) + "\n";
-    const markdownText = generateMarkdown(mergedItems, { updatedAt: nowIso });
-
-    const refData = await ghFetch(
-      `/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(branch)}`,
-      {},
-      token
-    );
-    const headSha = refData.object.sha;
-
-    const commitData = await ghFetch(
-      `/repos/${owner}/${repo}/git/commits/${headSha}`,
-      {},
-      token
-    );
-    const baseTreeSha = commitData.tree.sha;
-
-    const [jsonBlob, mdBlob] = await Promise.all([
-      ghFetch(
-        `/repos/${owner}/${repo}/git/blobs`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ content: commentsJsonText, encoding: "utf-8" }),
-        },
-        token
-      ),
-      ghFetch(
-        `/repos/${owner}/${repo}/git/blobs`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ content: markdownText, encoding: "utf-8" }),
-        },
-        token
-      ),
+    const [authRes, stateRes] = await Promise.all([
+      candidate
+        ? apiFetch("/auth/check", {}, candidate).catch(() => ({ canWrite: false }))
+        : Promise.resolve({ canWrite: false }),
+      apiFetch("/state", {}, ""),
     ]);
 
-    const treeData = await ghFetch(
-      `/repos/${owner}/${repo}/git/trees`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          base_tree: baseTreeSha,
-          tree: [
-            {
-              path: "comments.json",
-              mode: "100644",
-              type: "blob",
-              sha: jsonBlob.sha,
-            },
-            {
-              path: "requirements_alignment_38.md",
-              mode: "100644",
-              type: "blob",
-              sha: mdBlob.sha,
-            },
-          ],
-        }),
-      },
-      token
-    );
+    state.canWrite = Boolean(authRes && authRes.canWrite);
+    state.remote = {
+      updatedAt: String(stateRes.updatedAt || ""),
+      items: stateRes.items && typeof stateRes.items === "object" ? stateRes.items : {},
+    };
 
-    const changedBadges = dirtyIds
-      .map((id) => (ITEMS.find((x) => x.id === id) || {}).badge || id)
-      .slice(0, 8)
-      .join(", ");
-    const commitMsg = `Update alignment comments (${changedBadges}${dirtyIds.length > 8 ? ` +${dirtyIds.length - 8}` : ""})`;
-
-    const newCommit = await ghFetch(
-      `/repos/${owner}/${repo}/git/commits`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message: commitMsg,
-          tree: treeData.sha,
-          parents: [headSha],
-        }),
-      },
-      token
-    );
-
-    await ghFetch(
-      `/repos/${owner}/${repo}/git/refs/heads/${encodeURIComponent(branch)}`,
-      {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sha: newCommit.sha, force: false }),
-      },
-      token
-    );
-
-    state.remote = { updatedAt: nowIso, items: mergedItems };
-    state.loadedRemoteAt = nowIso;
-    state.drafts = {};
-    state.lastCommitSha = newCommit.sha;
-    persistDrafts();
-    state.isSaving = false;
-    renderAll();
-    showToast(`已存檔至 GitHub（commit ${newCommit.sha.slice(0, 7)}）`);
-  } catch (err) {
-    state.isSaving = false;
-    updateStatsAndStatus();
-    let msg = err.message || "未知錯誤";
-    if (err.status === 401) msg = "GitHub Token 無效或已過期，請重新設定 Token。";
-    else if (err.status === 403)
-      msg = "Token 權限不足，請確認已開啟 er-ccc-alignment-38 的 Contents: Read and write。";
-    else if (err.status === 422 || err.status === 409)
-      msg = "遠端分支有同時更新，請再按一次「存檔至 GitHub」重試。";
-    setBanner("error", `存檔失敗：${msg}（您的輸入仍安全保存在本機草稿）`, true);
-    showToast(`存檔失敗：${msg}`);
-  }
-}
-
-async function openIssueFallback() {
-  const effective = getAllEffectiveItems();
-  const nowIso = nowTaipeiIso();
-  const summary = generateCommentsSummaryMarkdown(effective, { updatedAt: nowIso });
-  let copied = false;
-  try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(summary);
-      copied = true;
+    for (const id of Object.keys(state.unsynced)) {
+      if (entriesEqual(state.unsynced[id], state.remote.items[id])) {
+        delete state.unsynced[id];
+      }
     }
-  } catch {
-    copied = false;
-  }
+    persistUnsynced();
+    renderAll();
 
-  const title = `38 項需求校對 Comment 彙整（${nowIso.slice(0, 10)}）`;
-  const baseUrl = `https://github.com/${REPO_CONFIG.owner}/${REPO_CONFIG.repo}/issues/new`;
-  const params = new URLSearchParams({ title });
-  const encodedBody = encodeURIComponent(summary);
-  if (encodedBody.length < 5500) {
-    params.set("body", summary);
-    showToast(
-      copied
-        ? "已開啟 GitHub Issue（內容已自動預填並複製到剪貼簿），按下 Submit 即可存檔。"
-        : "已開啟 GitHub Issue 並預填全部 Comment，按下 Submit 即可存檔。"
-    );
-  } else {
-    params.set(
-      "body",
-      copied
-        ? "（因字數較長，完整 Markdown 已自動複製到您的剪貼簿，請直接按貼上後送出。）"
-        : "（因字數較長，請先點「下載 Markdown」並將內容貼入此處後送出。）"
-    );
-    showToast("內容較長，已複製至剪貼簿；請在開啟的 GitHub Issue 頁直接貼上並送出。");
+    if (state.canWrite && Object.keys(state.unsynced).length > 0) {
+      flushAllUnsynced(false);
+    }
+  } catch (err) {
+    try {
+      const res = await fetch(`./comments.json?t=${Date.now()}`, { cache: "no-store" });
+      if (res.ok) {
+        const fallback = await res.json();
+        state.remote = {
+          updatedAt: String(fallback.updatedAt || ""),
+          items: fallback.items || {},
+        };
+      }
+    } catch {
+      // ignore
+    }
+    renderAll();
+    setBanner("error", `無法連線雲端自動存檔服務（${err.message}），目前僅顯示暫存內容。`);
   }
-  window.open(`${baseUrl}?${params.toString()}`, "_blank", "noopener");
 }
 
 function downloadMarkdown() {
@@ -800,42 +756,42 @@ function downloadMarkdown() {
   showToast("已下載完整 Markdown 校對表。");
 }
 
-function openTokenDialog(hint = "") {
-  el.tokenInput.value = getToken();
-  el.tokenMsg.textContent = hint;
-  el.tokenMsg.className = "modal-msg";
-  el.tokenDialog.showModal();
+function openKeyDialog(hint = "") {
+  el.keyInput.value = state.syncKey || "";
+  el.keyMsg.textContent = hint;
+  el.keyMsg.className = "modal-msg";
+  el.keyDialog.showModal();
 }
 
-async function verifyAndSaveToken() {
-  const raw = el.tokenInput.value.trim();
-  if (!raw) {
-    el.tokenMsg.textContent = "請先貼上 Token。";
-    el.tokenMsg.className = "modal-msg err";
+async function verifyAndSaveKey() {
+  const candidate = el.keyInput.value.trim();
+  if (!candidate) {
+    el.keyMsg.textContent = "請先貼上編輯金鑰。";
+    el.keyMsg.className = "modal-msg err";
     return;
   }
-  el.btnVerifyToken.disabled = true;
-  el.tokenMsg.textContent = "正在驗證 Token 權限…";
-  el.tokenMsg.className = "modal-msg";
-
+  el.btnVerifyKey.disabled = true;
+  el.keyMsg.textContent = "驗證金鑰中…";
+  el.keyMsg.className = "modal-msg";
   try {
-    const { owner, repo } = REPO_CONFIG;
-    const repoInfo = await ghFetch(`/repos/${owner}/${repo}`, {}, raw);
-    const canPush = Boolean(repoInfo.permissions && repoInfo.permissions.push);
-    if (!canPush) {
-      throw new Error("此 Token 沒有寫入權限，請確認 Contents 設為 Read and write。");
+    const res = await apiFetch("/auth/check", {}, candidate);
+    if (!res.canWrite) {
+      throw new Error("金鑰不正確，請確認是否完整複製。");
     }
-    setToken(raw);
-    el.tokenMsg.textContent = "驗證成功，已保存至本機瀏覽器。";
-    el.tokenMsg.className = "modal-msg ok";
-    await loadRemoteComments();
-    setTimeout(() => el.tokenDialog.close(), 600);
-    showToast("GitHub 存檔連線已就緒。");
+    state.syncKey = candidate;
+    state.canWrite = true;
+    storeKey(candidate);
+    el.keyMsg.textContent = "驗證成功，已啟用雲端自動存檔。";
+    el.keyMsg.className = "modal-msg ok";
+    renderAll();
+    if (Object.keys(state.unsynced).length > 0) flushAllUnsynced(false);
+    setTimeout(() => el.keyDialog.close(), 500);
+    showToast("已啟用雲端自動存檔。");
   } catch (err) {
-    el.tokenMsg.textContent = `驗證失敗：${err.message}`;
-    el.tokenMsg.className = "modal-msg err";
+    el.keyMsg.textContent = err.message;
+    el.keyMsg.className = "modal-msg err";
   } finally {
-    el.btnVerifyToken.disabled = false;
+    el.btnVerifyKey.disabled = false;
   }
 }
 
@@ -852,7 +808,7 @@ el.statusFilter.addEventListener("change", () => {
 el.viewGroup.addEventListener("click", () => {
   state.viewMode = "group";
   try {
-    localStorage.setItem(VIEW_STORAGE_KEY, "group");
+    localStorage.setItem(VIEW_STORAGE, "group");
   } catch {}
   renderAll();
 });
@@ -860,37 +816,56 @@ el.viewGroup.addEventListener("click", () => {
 el.viewNumeric.addEventListener("click", () => {
   state.viewMode = "numeric";
   try {
-    localStorage.setItem(VIEW_STORAGE_KEY, "numeric");
+    localStorage.setItem(VIEW_STORAGE, "numeric");
   } catch {}
   renderAll();
 });
 
-el.btnSaveGh.addEventListener("click", saveToGitHub);
-el.btnIssueFallback.addEventListener("click", openIssueFallback);
+el.btnSaveAll.addEventListener("click", () => flushAllUnsynced(true));
 el.btnExportMd.addEventListener("click", downloadMarkdown);
 el.btnReload.addEventListener("click", async () => {
-  await loadRemoteComments();
-  showToast("已重新載入 GitHub 遠端資料。");
+  await initSyncAndLoad();
+  showToast("已重新載入雲端最新資料。");
 });
-el.btnSetupGh.addEventListener("click", () => openTokenDialog());
-el.tokenDialogClose.addEventListener("click", () => el.tokenDialog.close());
-el.tokenDialog.addEventListener("click", (ev) => {
-  if (ev.target === el.tokenDialog) el.tokenDialog.close();
+el.btnCopyLink.addEventListener("click", async () => {
+  if (!state.syncKey) return;
+  const shareUrl = `${REPO_CONFIG.siteUrl}#key=${encodeURIComponent(state.syncKey)}`;
+  try {
+    await navigator.clipboard.writeText(shareUrl);
+    showToast("已複製專屬編輯連結（傳到手機開啟一次即自動記住）。");
+  } catch {
+    prompt("請複製以下專屬編輯連結：", shareUrl);
+  }
 });
-el.btnVerifyToken.addEventListener("click", verifyAndSaveToken);
-el.btnClearToken.addEventListener("click", () => {
-  setToken("");
-  el.tokenInput.value = "";
-  el.tokenMsg.textContent = "已清除本機瀏覽器中的 Token。";
-  el.tokenMsg.className = "modal-msg ok";
-  updateStatsAndStatus();
+el.btnKeySetup.addEventListener("click", () => openKeyDialog());
+el.keyDialogClose.addEventListener("click", () => el.keyDialog.close());
+el.keyDialog.addEventListener("click", (ev) => {
+  if (ev.target === el.keyDialog) el.keyDialog.close();
+});
+el.btnVerifyKey.addEventListener("click", verifyAndSaveKey);
+el.btnClearKey.addEventListener("click", () => {
+  state.syncKey = "";
+  state.canWrite = false;
+  storeKey("");
+  if (readKeyFromHash()) {
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  el.keyInput.value = "";
+  el.keyMsg.textContent = "已切換回唯讀模式。";
+  el.keyMsg.className = "modal-msg ok";
+  renderAll();
 });
 
-window.addEventListener("beforeunload", (ev) => {
-  if (Object.keys(state.drafts).length > 0) {
-    ev.preventDefault();
-    ev.returnValue = "";
+window.addEventListener("online", () => {
+  if (state.canWrite && Object.keys(state.unsynced).length > 0) {
+    flushAllUnsynced(false);
   }
 });
 
-loadRemoteComments();
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") flushWithKeepalive();
+});
+
+window.addEventListener("pagehide", flushWithKeepalive);
+
+initSyncAndLoad();

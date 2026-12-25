@@ -336,9 +336,31 @@ code {
   color: var(--muted);
 }
 
-.badge-dirty {
+.badge-dirty,
+.badge-sync-pending {
+  background: var(--pending-bg);
+  color: var(--pending-ink);
+}
+
+.badge-sync-saving {
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+.badge-sync-saved {
+  background: var(--confirmed-bg);
+  color: var(--confirmed-ink);
+}
+
+.badge-sync-error {
+  background: var(--danger-bg);
+  color: var(--danger-ink);
+}
+
+.comment-input[readonly] {
+  background: var(--surface-soft);
+  color: var(--muted);
+  cursor: default;
 }
 
 .item-head h3 {

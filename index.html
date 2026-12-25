@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>急診教學資訊平台（43_commercial）38 項會議決議校對</title>
-  <link rel="stylesheet" href="./styles.css?v=2">
+  <link rel="stylesheet" href="./styles.css?v=3">
 </head>
 <body>
   <div class="page">
@@ -15,13 +15,14 @@
           <h1>43_commercial 38 項會議決議逐項校對</h1>
           <p class="hero-sub">
             對照目標：<a href="https://btch-er-ccc.pages.dev/pages/43_commercial" target="_blank" rel="noopener">btch-er-ccc.pages.dev/pages/43_commercial</a>
-            · <a href="./requirements_alignment_38.md" target="_blank" rel="noopener">檢視 Markdown 原檔</a>
-            · <a href="./comments.json" target="_blank" rel="noopener">檢視 comments.json</a>
+            · <a href="https://er-ccc-alignment-sync.brianann75.workers.dev/markdown" target="_blank" rel="noopener">最新雲端 Markdown</a>
+            · <a href="https://er-ccc-alignment-sync.brianann75.workers.dev/state" target="_blank" rel="noopener">最新雲端 JSON</a>
           </p>
         </div>
         <div class="hero-actions">
-          <button id="btn-setup-gh" class="btn btn-sm" type="button">GitHub 存檔設定</button>
-          <button id="btn-reload" class="btn btn-sm" type="button">重新載入遠端</button>
+          <button id="btn-copy-link" class="btn btn-sm" type="button" hidden>複製專屬編輯連結</button>
+          <button id="btn-key-setup" class="btn btn-sm" type="button">編輯金鑰</button>
+          <button id="btn-reload" class="btn btn-sm" type="button">重新載入</button>
           <button id="btn-export-md" class="btn btn-sm" type="button">下載 Markdown</button>
         </div>
       </div>
@@ -40,13 +41,13 @@
           <strong id="stat-partial">0</strong>
         </div>
         <div class="stat-card">
-          <small>尚未同步變更</small>
-          <strong id="stat-dirty">0</strong>
+          <small>待同步項目</small>
+          <strong id="stat-pending-sync">0</strong>
         </div>
       </div>
 
       <div id="sync-banner" class="sync-banner" role="status" aria-live="polite">
-        <span id="sync-banner-text">正在載入最新校對資料…</span>
+        <span id="sync-banner-text">正在連線雲端資料庫…</span>
         <span id="sync-banner-actions"></span>
       </div>
     </header>
@@ -74,50 +75,36 @@
     <main id="content" aria-live="polite"></main>
   </div>
 
-  <div class="dock" role="region" aria-label="存檔操作列">
+  <div class="dock" role="region" aria-label="存檔狀態列">
     <div class="dock-inner">
       <div id="dock-status" class="dock-status">載入中…</div>
       <div class="dock-actions">
-        <button id="btn-issue-fallback" class="btn" type="button">免 Token 存成 GitHub Issue</button>
-        <button id="btn-save-gh" class="btn btn-primary" type="button">存檔至 GitHub</button>
+        <button id="btn-save-all" class="btn btn-primary" type="button">立即全部存檔</button>
       </div>
     </div>
   </div>
 
-  <dialog id="token-dialog" class="modal-dialog" aria-labelledby="token-dialog-title">
+  <dialog id="key-dialog" class="modal-dialog" aria-labelledby="key-dialog-title">
     <div class="modal-head">
-      <h2 id="token-dialog-title">GitHub 直接存檔設定</h2>
-      <button id="token-dialog-close" class="modal-close" type="button" aria-label="關閉">×</button>
+      <h2 id="key-dialog-title">編輯金鑰設定</h2>
+      <button id="key-dialog-close" class="modal-close" type="button" aria-label="關閉">×</button>
     </div>
     <div class="modal-body">
       <p style="margin:0">
-        設定一次 Fine-grained Personal Access Token 後，在任何裝置按下「存檔至 GitHub」都會直接寫回
-        <code>brianann2339/er-ccc-alignment-38</code> 的 <code>comments.json</code> 與 <code>requirements_alignment_38.md</code>。
-        Token 僅存於您的瀏覽器 <code>localStorage</code>，不會上傳或寫入程式碼。
+        只要透過您的<strong>專屬編輯書籤連結</strong>（網址尾端帶 <code>#key=...</code>）開啟一次，瀏覽器會自動記住金鑰並啟用雲端自動存檔，無須登入任何帳號。您也可在此手動貼入金鑰解鎖。
       </p>
-      <ol>
-        <li>
-          開啟 <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub Fine-grained Token 建立頁</a>。
-        </li>
-        <li>
-          <strong>Repository access</strong> 選 <code>Only select repositories</code>，只勾選 <code>er-ccc-alignment-38</code>。
-        </li>
-        <li>
-          <strong>Repository permissions</strong> 將 <code>Contents</code> 設為 <code>Read and write</code>，按 Generate token 並貼到下方。
-        </li>
-      </ol>
-      <label for="token-input"><strong>GitHub Token（ghp_... 或 github_pat_...）</strong></label>
-      <input id="token-input" class="token-input" type="password" autocomplete="off" placeholder="貼上您的 Fine-grained PAT">
-      <div id="token-msg" class="modal-msg" aria-live="polite"></div>
+      <label for="key-input"><strong>編輯金鑰</strong></label>
+      <input id="key-input" class="token-input" type="password" autocomplete="off" placeholder="貼上您的專屬編輯金鑰">
+      <div id="key-msg" class="modal-msg" aria-live="polite"></div>
       <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end">
-        <button id="btn-clear-token" class="btn btn-danger btn-sm" type="button">清除已存 Token</button>
-        <button id="btn-verify-token" class="btn btn-primary" type="button">驗證並儲存 Token</button>
+        <button id="btn-clear-key" class="btn btn-danger btn-sm" type="button">切換回唯讀</button>
+        <button id="btn-verify-key" class="btn btn-primary" type="button">驗證並啟用編輯</button>
       </div>
     </div>
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./app.js"></script>
+  <script type="module" src="./app.js?v=3"></script>
 </body>
 </html>
