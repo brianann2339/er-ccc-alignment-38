@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-25T18:03:39+08:00",
+  "items": {
+    "item-1": {
+      "status": "partial",
+      "comment": "每個年度各五次",
+      "updatedAt": "2026-12-25T18:03:39+08:00"
+    }
+  }
+}

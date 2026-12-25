@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>急診教學資訊平台（43_commercial）38 項會議決議校對</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="page">
+    <header class="hero">
+      <div class="hero-top">
+        <div>
+          <p class="eyebrow">台北慈濟醫院急診醫學部教學資訊平台 · 需求校對</p>
+          <h1>43_commercial 38 項會議決議逐項校對</h1>
+          <p class="hero-sub">
+            對照目標：<a href="https://btch-er-ccc.pages.dev/pages/43_commercial" target="_blank" rel="noopener">btch-er-ccc.pages.dev/pages/43_commercial</a>
+            · <a href="./requirements_alignment_38.md" target="_blank" rel="noopener">檢視 Markdown 原檔</a>
+            · <a href="./comments.json" target="_blank" rel="noopener">檢視 comments.json</a>
+          </p>
+        </div>
+        <div class="hero-actions">
+          <button id="btn-setup-gh" class="btn btn-sm" type="button">GitHub 存檔設定</button>
+          <button id="btn-reload" class="btn btn-sm" type="button">重新載入遠端</button>
+          <button id="btn-export-md" class="btn btn-sm" type="button">下載 Markdown</button>
+        </div>
+      </div>
+
+      <div class="progress-grid" aria-label="校對進度統計">
+        <div class="stat-card">
+          <small>已填 Comment 條目</small>
+          <strong id="stat-commented">0 / 27</strong>
+        </div>
+        <div class="stat-card">
+          <small>已確認</small>
+          <strong id="stat-confirmed">0</strong>
+        </div>
+        <div class="stat-card">
+          <small>部分確認</small>
+          <strong id="stat-partial">0</strong>
+        </div>
+        <div class="stat-card">
+          <small>尚未同步變更</small>
+          <strong id="stat-dirty">0</strong>
+        </div>
+      </div>
+
+      <div id="sync-banner" class="sync-banner" role="status" aria-live="polite">
+        <span id="sync-banner-text">正在載入最新校對資料…</span>
+        <span id="sync-banner-actions"></span>
+      </div>
+    </header>
+
+    <section class="controls" aria-label="篩選與快速導覽">
+      <div class="controls-row">
+        <input id="search-input" class="search-input" type="search" placeholder="搜尋編號（如 13、35）或關鍵字（如 超音波、擎雲、Line）" aria-label="搜尋條目">
+        <select id="status-filter" class="select-input" aria-label="依狀態篩選">
+          <option value="all">全部狀態</option>
+          <option value="empty">尚未填寫 Comment</option>
+          <option value="filled">已填寫 Comment</option>
+          <option value="pending">待確認</option>
+          <option value="partial">部分確認</option>
+          <option value="confirmed">已確認</option>
+          <option value="deferred">暫緩／移除</option>
+        </select>
+        <div class="seg" role="group" aria-label="檢視排列方式">
+          <button id="view-group" type="button" aria-pressed="true">依分組 (A–I)</button>
+          <button id="view-numeric" type="button" aria-pressed="false">依編號 (#1–#38)</button>
+        </div>
+      </div>
+      <nav id="jump-bar" class="jump-bar" aria-label="快速跳轉"></nav>
+    </section>
+
+    <main id="content" aria-live="polite"></main>
+  </div>
+
+  <div class="dock" role="region" aria-label="存檔操作列">
+    <div class="dock-inner">
+      <div id="dock-status" class="dock-status">載入中…</div>
+      <div class="dock-actions">
+        <button id="btn-issue-fallback" class="btn" type="button">免 Token 存成 GitHub Issue</button>
+        <button id="btn-save-gh" class="btn btn-primary" type="button">存檔至 GitHub</button>
+      </div>
+    </div>
+  </div>
+
+  <dialog id="token-dialog" class="modal-dialog" aria-labelledby="token-dialog-title">
+    <div class="modal-head">
+      <h2 id="token-dialog-title">GitHub 直接存檔設定</h2>
+      <button id="token-dialog-close" class="modal-close" type="button" aria-label="關閉">×</button>
+    </div>
+    <div class="modal-body">
+      <p style="margin:0">
+        設定一次 Fine-grained Personal Access Token 後，在任何裝置按下「存檔至 GitHub」都會直接寫回
+        <code>brianann2339/er-ccc-alignment-38</code> 的 <code>comments.json</code> 與 <code>requirements_alignment_38.md</code>。
+        Token 僅存於您的瀏覽器 <code>localStorage</code>，不會上傳或寫入程式碼。
+      </p>
+      <ol>
+        <li>
+          開啟 <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub Fine-grained Token 建立頁</a>。
+        </li>
+        <li>
+          <strong>Repository access</strong> 選 <code>Only select repositories</code>，只勾選 <code>er-ccc-alignment-38</code>。
+        </li>
+        <li>
+          <strong>Repository permissions</strong> 將 <code>Contents</code> 設為 <code>Read and write</code>，按 Generate token 並貼到下方。
+        </li>
+      </ol>
+      <label for="token-input"><strong>GitHub Token（ghp_... 或 github_pat_...）</strong></label>
+      <input id="token-input" class="token-input" type="password" autocomplete="off" placeholder="貼上您的 Fine-grained PAT">
+      <div id="token-msg" class="modal-msg" aria-live="polite"></div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end">
+        <button id="btn-clear-token" class="btn btn-danger btn-sm" type="button">清除已存 Token</button>
+        <button id="btn-verify-token" class="btn btn-primary" type="button">驗證並儲存 Token</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
