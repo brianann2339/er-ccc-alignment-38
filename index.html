@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>急診教學資訊平台（43_commercial）38 項會議決議校對</title>
-  <link rel="stylesheet" href="./styles.css?v=3">
+  <link rel="stylesheet" href="./styles.css?v=4">
 </head>
 <body>
   <div class="page">
@@ -30,7 +30,7 @@
       <div class="progress-grid" aria-label="校對進度統計">
         <div class="stat-card">
           <small>已填 Comment 條目</small>
-          <strong id="stat-commented">0 / 27</strong>
+          <strong id="stat-commented">0 / 30</strong>
         </div>
         <div class="stat-card">
           <small>已確認</small>
@@ -65,12 +65,18 @@
           <option value="deferred">暫緩／移除</option>
         </select>
         <div class="seg" role="group" aria-label="檢視排列方式">
-          <button id="view-group" type="button" aria-pressed="true">依分組 (A–I)</button>
-          <button id="view-numeric" type="button" aria-pressed="false">依編號 (#1–#38)</button>
+          <button id="view-group" type="button" aria-pressed="true">依難易度（1–5 組）</button>
+          <button id="view-numeric" type="button" aria-pressed="false">依編號（#1–#38）</button>
         </div>
       </div>
       <nav id="jump-bar" class="jump-bar" aria-label="快速跳轉"></nav>
     </section>
+
+    <details class="grouping-help">
+      <summary>怎麼分組、規模代號的意思</summary>
+      <p id="grouping-note"></p>
+      <ul id="size-legend" class="size-legend"></ul>
+    </details>
 
     <main id="content" aria-live="polite"></main>
   </div>
@@ -105,6 +111,6 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="./app.js?v=3"></script>
+  <script type="module" src="./app.js?v=4"></script>
 </body>
 </html>

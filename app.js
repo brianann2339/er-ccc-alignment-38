@@ -3,8 +3,10 @@ import {
   STATUS_OPTIONS,
   GROUPS,
   ITEMS,
+  SIZE_LEGEND,
+  GROUPING_NOTE,
   generateMarkdown,
-} from "./data.js";
+} from "./data.js?v=4";
 
 const KEY_STORAGE = "er_ccc_sync_key_v2";
 const UNSYNCED_STORAGE = "er_ccc_unsynced_v2";
@@ -28,6 +30,8 @@ const state = {
 const el = {
   content: document.getElementById("content"),
   jumpBar: document.getElementById("jump-bar"),
+  groupingNote: document.getElementById("grouping-note"),
+  sizeLegend: document.getElementById("size-legend"),
   searchInput: document.getElementById("search-input"),
   statusFilter: document.getElementById("status-filter"),
   viewGroup: document.getElementById("view-group"),
@@ -139,6 +143,31 @@ function persistUnsynced() {
   } catch {
     // ignore
   }
+}
+
+// 2026-12-26 拆開的合併卡：本機若還有舊代號的草稿，移到拆開後的第一張卡。
+// 雲端不認得舊代號，留著會讓整批存檔失敗，文字也沒有卡片可以顯示。
+const SPLIT_CARDS = {
+  "item-24-26": { to: "item-24-25", badge: "#24–#26" },
+  "item-27-28": { to: "item-27", badge: "#27–#28" },
+  "item-33-34": { to: "item-33", badge: "#33–#34" },
+};
+
+function migrateSplitCardDrafts() {
+  let moved = false;
+  for (const [oldId, { to, badge }] of Object.entries(SPLIT_CARDS)) {
+    const draft = state.unsynced[oldId];
+    if (!draft) continue;
+    const existing = state.unsynced[to];
+    const text = `（原 ${badge} 合併卡的草稿）\n${String(draft.comment || "")}`;
+    state.unsynced[to] = {
+      ...draft,
+      comment: existing && existing.comment ? `${existing.comment}\n${text}` : text,
+    };
+    delete state.unsynced[oldId];
+    moved = true;
+  }
+  if (moved) persistUnsynced();
 }
 
 function loadViewMode() {
@@ -481,6 +510,8 @@ function matchesFilters(item) {
     item.currentState,
     item.target,
     ...item.questions,
+    item.correction || "",
+    ...item.plan.flatMap((p) => [p.size, ...p.needs, p.why]),
     entry.comment,
   ]
     .join(" ")
@@ -508,6 +539,20 @@ function buildItemCard(item) {
           .join("")}</ul></div>`
       : "";
 
+  const planHtml = item.plan
+    .map(
+      (p) => `
+      <div class="plan-entry">
+        ${item.plan.length > 1 ? `<h5>${esc(p.label)}</h5>` : ""}
+        <div class="plan-row"><strong>規模</strong><span>${formatInline(p.size)}</span></div>
+        <div class="plan-row"><strong>還缺什麼</strong><ul>${p.needs
+          .map((n) => `<li>${formatInline(n)}</li>`)
+          .join("")}</ul></div>
+        <div class="plan-row"><strong>分組理由</strong><span>${formatInline(p.why)}</span></div>
+      </div>`
+    )
+    .join("");
+
   const statusOptionsHtml = STATUS_OPTIONS.map(
     (opt) =>
       `<option value="${opt.value}"${entry.status === opt.value ? " selected" : ""}>${esc(opt.label)}</option>`
@@ -518,7 +563,7 @@ function buildItemCard(item) {
       <div class="item-title-wrap">
         <div class="item-badges">
           <span class="badge badge-num">${esc(item.badge)}</span>
-          <span class="badge badge-group">分組 ${esc(item.group)}</span>
+          <span class="badge badge-group">第 ${esc(item.group)} 組</span>
           <span class="badge ${isDirty ? "badge-sync-pending" : ""}" data-save-pill ${isDirty ? "" : "hidden"}>${isDirty ? "待同步" : ""}</span>
         </div>
         <h3>${formatInline(item.heading)}</h3>
@@ -528,10 +573,12 @@ function buildItemCard(item) {
       </select>
     </div>
     ${originalsHtml}
+    <div class="plan-box">${planHtml}</div>
     <details class="meta-details">
       <summary>現行實況與暫定目標</summary>
       <div class="meta-body">
         <div class="meta-row"><strong>現行實況：</strong>${formatInline(item.currentState)}</div>
+        ${item.correction ? `<div class="meta-row meta-correction"><strong>更正（2026-12-26）：</strong>${formatInline(item.correction)}</div>` : ""}
         <div class="meta-row"><strong>暫定目標：</strong>${formatInline(item.target)}</div>
       </div>
     </details>
@@ -622,7 +669,7 @@ function renderJumpBar(filteredItems) {
     state.viewMode === "group"
       ? GROUPS.filter((g) => filteredItems.some((i) => i.group === g.id)).map((g) => ({
           targetId: `group-${g.id}`,
-          label: `${g.id}（${g.numbersLabel}）`,
+          label: `第 ${g.id} 組 ${g.shortTitle}`,
         }))
       : filteredItems.map((item) => ({
           targetId: item.id,
@@ -671,12 +718,22 @@ function renderAll() {
       section.innerHTML = `
         <div class="group-header">
           <h2>${esc(g.title)}</h2>
-          <p>現行專案基礎：${formatInline(g.baseline)}</p>
+          <p>${formatInline(g.rule)}</p>
         </div>
       `;
       const list = document.createElement("div");
       list.className = "card-list";
-      for (const item of groupItems) list.appendChild(buildItemCard(item));
+      let currentSection = "";
+      for (const item of groupItems) {
+        if (item.section && item.section !== currentSection) {
+          currentSection = item.section;
+          const sub = document.createElement("h3");
+          sub.className = "section-title";
+          sub.textContent = g.sections.find((s) => s.id === currentSection).title;
+          list.appendChild(sub);
+        }
+        list.appendChild(buildItemCard(item));
+      }
       section.appendChild(list);
       el.content.appendChild(section);
     }
@@ -867,5 +924,14 @@ document.addEventListener("visibilitychange", () => {
 });
 
 window.addEventListener("pagehide", flushWithKeepalive);
+
+// 快取到舊版 index.html 時沒有這兩個元素，不可因此中斷載入
+if (el.groupingNote) el.groupingNote.textContent = GROUPING_NOTE;
+if (el.sizeLegend) {
+  el.sizeLegend.innerHTML = SIZE_LEGEND.map(
+    (s) => `<li><strong>${esc(s.size)}</strong>${esc(s.text)}</li>`
+  ).join("");
+}
+migrateSplitCardDrafts();
 
 initSyncAndLoad();
